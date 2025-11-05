@@ -1,0 +1,586 @@
+---
+title: "Single cell RNA-seq Analysis Workshop"
+subtitle: "Part 1 - Basic Seurat analysis"
+date: "2025.11.05"
+output: html_notebook
+---
+# Setup
+## Install packages
+This code will check the R namespace if the desired package is installed and, if not, it will install it. There are 2 main repositories for R software; the main R repository called CRAN and the Bioconductor repository. To install from Bioconductor, you have to use the Bioconductor installer which has to first be downloaded from CRAN. Luckily, the Bioconductor will install from CRAN as well.
+```{r}
+if (!requireNamespace("BiocManager", quietly = TRUE)) { # If not installed, install the package
+  install.packages("BiocManager", dependencies = TRUE) # install BiocManager from CRAN
+}
+
+if (!requireNamespace("tidyverse", quietly = TRUE)) { 
+  BiocManager::install("tidyverse", dependencies = TRUE) # tidyverse is in the CRAN but the Bioconductor installer will first check the Bioconductor repo and if it isn't there will look for it in CRAN
+}
+
+if (!requireNamespace("Seurat", quietly = TRUE)) {
+  BiocManager::install("Seurat", dependencies = TRUE) # 
+}
+
+if (!requireNamespace("PCAtools", quietly = TRUE)) { 
+  Biocmanager::install("PCAtools", dependencies = TRUE)
+}
+
+if (!requireNamespace("hdf5r", quietly = TRUE)) { # this may cause an issue
+  Biocmanager::install("hdf5r", dependencies = TRUE)
+}
+
+if (!requireNamespace("patchwork", quietly = TRUE)) {
+  Biocmanager::install("patchwork", dependencies = TRUE)
+}
+
+if (!requireNamespace("SoupX", quietly = TRUE)) {
+  Biocmanager::install("SoupX", dependencies = TRUE)
+}
+
+if (!requireNamespace("RColorBrewer", quietly = TRUE)) {
+  Biocmanager::install("RColorBrewer", dependencies = TRUE)
+}
+
+if (!requireNamespace("wesanderson", quietly = TRUE)) {
+  Biocmanager::install("wesanderson", dependencies = TRUE)
+}
+```
+
+## Load libraries and set settings
+```{r}
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(Seurat)
+  library(hdf5r)
+  library(patchwork)
+  library(SoupX)
+  library(RColorBrewer)
+  library(wesanderson)
+  library()
+})
+options(future.globals.maxSize = 200 * 1024^3)
+set.seed(42)
+```
+
+# Data prep
+## Make metadata table
+```{r}
+sample_metadata<-readxl::read_xlsx("sample_metadata.xlsx")
+sample_metadata
+```
+## Load Raw Data
+The first line assigns the path to files while the following commands read in the h5 file for each sample and assigns it to a an object. I'm calling these verastem.X (where X is the sample number in the experiment) but you can name them whatever you want as long as each sample id is unique.
+```{r}
+file_path<-file.path(sample_metadata$path) 
+
+verastem.4<-Read10X_h5(file.path(file_path[1], "filtered_feature_bc_matrix.h5"))
+verastem.5<-Read10X_h5(file.path(file_path[2], "filtered_feature_bc_matrix.h5"))
+
+verastem.7<-Read10X_h5(file.path(file_path[3], "filtered_feature_bc_matrix.h5"))
+verastem.8<-Read10X_h5(file.path(file_path[4], "filtered_feature_bc_matrix.h5"))
+```
+
+## Make Seurat Objects
+This simply converts the large matrix-like structure to the Seurat object structure
+```{r}
+verastem.4 <- CreateSeuratObject(verastem.4, project = "verastem4")
+verastem.5 <- CreateSeuratObject(verastem.5, project = "verastem5")
+verastem.7 <- CreateSeuratObject(verastem.7, project = "verastem7")
+verastem.8 <- CreateSeuratObject(verastem.8, project = "verastem8")
+```
+
+## Add group metadata
+This provides classifications we can use later on for comparing different sample groups based on given metadata
+```{r}
+verastem.4[["group"]]<-"MEK_FAK_inh_only,4wk"
+verastem.5[["group"]]<-"MEK_FAK_inh_only,4wk"
+verastem.7[["group"]]<-"vehicle_ctrl,4wk"
+verastem.8[["group"]]<-"vehicle_ctrl,4wk"
+
+verastem.4[["sample"]]<-"MEK_FAK_inh_only,4wk_1"
+verastem.5[["sample"]]<-"MEK_FAK_inh_only,4wk_2"
+verastem.7[["sample"]]<-"vehicle_ctrl,4wk_1"
+verastem.8[["sample"]]<-"vehicle_ctrl,4wk_2"
+```
+
+# SoupX
+### Sample 4
+```{r}
+verastem.4 <- FindVariableFeatures(verastem.4, selection.method = "vst", nfeatures = 2000, verbose = FALSE)
+verastem.4 <- NormalizeData(verastem.4, verbose = FALSE)
+verastem.4 <- ScaleData(verastem.4, verbose = FALSE)
+verastem.4 <- RunPCA(verastem.4, features = VariableFeatures(verastem.4), verbose = FALSE)
+verastem.4 <- FindNeighbors(verastem.4, dims = 1:30, verbose = FALSE)
+verastem.4 <- FindClusters(verastem.4, resolution = 0.5, verbose = FALSE)
+
+# addin clusters and DR to soupx object
+clusters <- data.frame("clusters" = verastem.4$seurat_clusters, row.names = colnames(verastem.4))
+dr <- as.data.frame(verastem.4@reductions$pca@cell.embeddings)
+
+sc = load10X("data/Sample_10980-YZ-4/", verbose = F)
+
+sc = setClusters(sc, setNames(clusters$clusters, rownames(clusters)))
+sc = setDR(sc, dr)
+
+
+#Rho = NULL
+#Mouse
+acinar_markers <- c('Ctrb1','Klk1','Rbpjl','Ptf1a','Cela3a','Prss1','Spink1','Zg16','Cel','Cela2a','Cpb1','Cela1','Rnase1','Amy2b','Cpa2','Cpa1','Cela3b','Pnlip','Ctrb2','Pla2g1b','Prss2','Clps','Reg1a','Sycn','Pnliprp1','Ctrc','Reg3a','Serpina3','Prss3','Reg1b','Cfb','Gdf15','Muc1','C15orf48','Duoxa2','Akr1c3','Olfm4','Gsta1','Lgals2','Pdzk1ip1','Rarres2','Cxcl17','Ubd','Gsta2','Anpep','Lyz','Angptl4','Aldob')
+acinar_markers <- acinar_markers[acinar_markers %in% row.names(sc$toc)]
+rbc_markers <- c('Hexa','Aqp1','Ccna2','Pklr','Lox','Arg1','Hbb','Hba-a1','Hba-a2','Hbb-bh1','Ceacam1','Cd36','Gypa','Thbs1','Itga4','Ahsp','Fech','Epor','Kit','Bpgm','Dcaf12','Hemgn','Hmbs','Ncoa4','Rbm38','Ucp2','Ubb','Tmcc2','Slc4a1','Slc25a39','Slc25a37','Fosb','Htatsf1','Epb41','Rsad2','Cox6b2','Apoa1','Asns','Alad','S100a9','Ahsg','S100a8','Ermap','Kcnn4','Pan3','Pfas','Vamp5','Pnpo')
+rbc_markers <- rbc_markers[rbc_markers %in% row.names(sc$toc)]
+beta_markers <- c('Gcgr','Jph3','Cd40','Hamp','Ezh1','Ntrk1','Pdx1','Slc2a2','Nkx6-2','Fxyd2','Npy','Ins1','Rims1','Mafa','Efna5','Lmx1a','Nkx2-2','Nkx6-1','Pax4','Iapp','Pcsk2','G6pc2','Slc30a8','Pcsk1','Gjd2','Scgn','Igf2','Syt13','Ffar2','Nptx2','Pfkfb2','Edaradd','HOPX','Sh3gl2','Adcyap1','Scgb2a1','Casr','Mafb','Pax6','Neurod1','Isl1','Tgfbr3','Smad9','Six3','Six2','Bmp5','Pir','Stxbp5','Dlk1','Meg3','Rgs16')
+beta_markers <- beta_markers[beta_markers %in% row.names(sc$toc)]
+
+
+nonExpressedGeneList = list(acinar_markers  = acinar_markers,rbc_markers = rbc_markers,beta_markers = beta_markers)
+
+useToEst = estimateNonExpressingCells(sc, nonExpressedGeneList = nonExpressedGeneList)
+
+sc = calculateContaminationFraction(sc, nonExpressedGeneList = nonExpressedGeneList, useToEst = useToEst)
+
+print(paste0("The estimated contamination fraction is: ", round(sc$metaData$rho[1],3)))
+
+
+extra = NULL
+note = "no extra value was added to the contamination fraction as it wasn't provided"
+
+#cap = False
+out = adjustCounts(sc, roundToInt = T, verbose = F)
+
+TopContGenes <- data.frame("Genes" = row.names(sc$soupProfile),
+                           "counts" = sc$soupProfile$counts,
+                           "fraction" = sc$soupProfile$est)
+
+Misc(verastem.4, "TopContGenes") <- TopContGenes[order(TopContGenes$counts, decreasing = T),]
+Misc(verastem.4, "ContaminationFraction") <- round(sc$metaData$rho[1],3)
+Misc(verastem.4, "notes") <- note
+
+verastem.4[['CorrectedCounts']] <- CreateAssayObject(counts = out)
+DefaultAssay(verastem.4) <- 'CorrectedCounts'
+
+```
+
+### Sample 5
+```{r}
+verastem.5 <- FindVariableFeatures(verastem.5, selection.method = "vst", nfeatures = 2000, verbose = FALSE)
+verastem.5 <- NormalizeData(verastem.5, verbose = FALSE)
+verastem.5 <- ScaleData(verastem.5, verbose = FALSE)
+verastem.5 <- RunPCA(verastem.5, features = VariableFeatures(verastem.5), verbose = FALSE)
+verastem.5 <- FindNeighbors(verastem.5, dims = 1:30, verbose = FALSE)
+verastem.5 <- FindClusters(verastem.5, resolution = 0.5, verbose = FALSE)
+
+# addin clusters and DR to soupx object
+clusters <- data.frame("clusters" = verastem.5$seurat_clusters, row.names = colnames(verastem.5))
+dr <- as.data.frame(verastem.5@reductions$pca@cell.embeddings)
+
+sc = load10X("data/Sample_10980-YZ-5/", verbose = F)
+
+sc = setClusters(sc, setNames(clusters$clusters, rownames(clusters)))
+sc = setDR(sc, dr)
+
+
+#Rho = NULL
+#Mouse
+acinar_markers <- c('Ctrb1','Klk1','Rbpjl','Ptf1a','Cela3a','Prss1','Spink1','Zg16','Cel','Cela2a','Cpb1','Cela1','Rnase1','Amy2b','Cpa2','Cpa1','Cela3b','Pnlip','Ctrb2','Pla2g1b','Prss2','Clps','Reg1a','Sycn','Pnliprp1','Ctrc','Reg3a','Serpina3','Prss3','Reg1b','Cfb','Gdf15','Muc1','C15orf48','Duoxa2','Akr1c3','Olfm4','Gsta1','Lgals2','Pdzk1ip1','Rarres2','Cxcl17','Ubd','Gsta2','Anpep','Lyz','Angptl4','Aldob')
+acinar_markers <- acinar_markers[acinar_markers %in% row.names(sc$toc)]
+rbc_markers <- c('Hexa','Aqp1','Ccna2','Pklr','Lox','Arg1','Hbb','Hba-a1','Hba-a2','Hbb-bh1','Ceacam1','Cd36','Gypa','Thbs1','Itga4','Ahsp','Fech','Epor','Kit','Bpgm','Dcaf12','Hemgn','Hmbs','Ncoa4','Rbm38','Ucp2','Ubb','Tmcc2','Slc4a1','Slc25a39','Slc25a37','Fosb','Htatsf1','Epb41','Rsad2','Cox6b2','Apoa1','Asns','Alad','S100a9','Ahsg','S100a8','Ermap','Kcnn4','Pan3','Pfas','Vamp5','Pnpo')
+rbc_markers <- rbc_markers[rbc_markers %in% row.names(sc$toc)]
+beta_markers <- c('Gcgr','Jph3','Cd40','Hamp','Ezh1','Ntrk1','Pdx1','Slc2a2','Nkx6-2','Fxyd2','Npy','Ins1','Rims1','Mafa','Efna5','Lmx1a','Nkx2-2','Nkx6-1','Pax4','Iapp','Pcsk2','G6pc2','Slc30a8','Pcsk1','Gjd2','Scgn','Igf2','Syt13','Ffar2','Nptx2','Pfkfb2','Edaradd','HOPX','Sh3gl2','Adcyap1','Scgb2a1','Casr','Mafb','Pax6','Neurod1','Isl1','Tgfbr3','Smad9','Six3','Six2','Bmp5','Pir','Stxbp5','Dlk1','Meg3','Rgs16')
+beta_markers <- beta_markers[beta_markers %in% row.names(sc$toc)]
+
+
+nonExpressedGeneList = list(acinar_markers  = acinar_markers,rbc_markers = rbc_markers,beta_markers = beta_markers)
+
+useToEst = estimateNonExpressingCells(sc, nonExpressedGeneList = nonExpressedGeneList)
+
+sc = calculateContaminationFraction(sc, nonExpressedGeneList = nonExpressedGeneList, useToEst = useToEst)
+
+print(paste0("The estimated contamination fraction is: ", round(sc$metaData$rho[1],3)))
+
+extra = NULL
+note = "no extra value was added to the contamination fraction as it wasn't provided"
+
+#cap = False
+out = adjustCounts(sc, roundToInt = T, verbose = F)
+
+TopContGenes <- data.frame("Genes" = row.names(sc$soupProfile),
+                           "counts" = sc$soupProfile$counts,
+                           "fraction" = sc$soupProfile$est)
+
+Misc(verastem.5, "TopContGenes") <- TopContGenes[order(TopContGenes$counts, decreasing = T),]
+Misc(verastem.5, "ContaminationFraction") <- round(sc$metaData$rho[1],3)
+Misc(verastem.5, "notes") <- note
+
+verastem.5[['CorrectedCounts']] <- CreateAssayObject(counts = out)
+DefaultAssay(verastem.5) <- 'CorrectedCounts'
+
+```
+
+
+### Sample 7
+```{r}
+verastem.7 <- FindVariableFeatures(verastem.7, selection.method = "vst", nfeatures = 2000, verbose = FALSE)
+verastem.7 <- NormalizeData(verastem.7, verbose = FALSE)
+verastem.7 <- ScaleData(verastem.7, verbose = FALSE)
+verastem.7 <- RunPCA(verastem.7, features = VariableFeatures(verastem.7), verbose = FALSE)
+verastem.7 <- FindNeighbors(verastem.7, dims = 1:30, verbose = FALSE)
+verastem.7 <- FindClusters(verastem.7, resolution = 0.5, verbose = FALSE)
+
+# addin clusters and DR to soupx object
+clusters <- data.frame("clusters" = verastem.7$seurat_clusters, row.names = colnames(verastem.7))
+dr <- as.data.frame(verastem.7@reductions$pca@cell.embeddings)
+
+sc = load10X("data/Sample_10980-YZ-7/", verbose = F)
+
+sc = setClusters(sc, setNames(clusters$clusters, rownames(clusters)))
+sc = setDR(sc, dr)
+
+
+#Rho = NULL
+#Mouse
+acinar_markers <- c('Ctrb1','Klk1','Rbpjl','Ptf1a','Cela3a','Prss1','Spink1','Zg16','Cel','Cela2a','Cpb1','Cela1','Rnase1','Amy2b','Cpa2','Cpa1','Cela3b','Pnlip','Ctrb2','Pla2g1b','Prss2','Clps','Reg1a','Sycn','Pnliprp1','Ctrc','Reg3a','Serpina3','Prss3','Reg1b','Cfb','Gdf15','Muc1','C15orf48','Duoxa2','Akr1c3','Olfm4','Gsta1','Lgals2','Pdzk1ip1','Rarres2','Cxcl17','Ubd','Gsta2','Anpep','Lyz','Angptl4','Aldob')
+acinar_markers <- acinar_markers[acinar_markers %in% row.names(sc$toc)]
+rbc_markers <- c('Hexa','Aqp1','Ccna2','Pklr','Lox','Arg1','Hbb','Hba-a1','Hba-a2','Hbb-bh1','Ceacam1','Cd36','Gypa','Thbs1','Itga4','Ahsp','Fech','Epor','Kit','Bpgm','Dcaf12','Hemgn','Hmbs','Ncoa4','Rbm38','Ucp2','Ubb','Tmcc2','Slc4a1','Slc25a39','Slc25a37','Fosb','Htatsf1','Epb41','Rsad2','Cox6b2','Apoa1','Asns','Alad','S100a9','Ahsg','S100a8','Ermap','Kcnn4','Pan3','Pfas','Vamp5','Pnpo')
+rbc_markers <- rbc_markers[rbc_markers %in% row.names(sc$toc)]
+beta_markers <- c('Gcgr','Jph3','Cd40','Hamp','Ezh1','Ntrk1','Pdx1','Slc2a2','Nkx6-2','Fxyd2','Npy','Ins1','Rims1','Mafa','Efna5','Lmx1a','Nkx2-2','Nkx6-1','Pax4','Iapp','Pcsk2','G6pc2','Slc30a8','Pcsk1','Gjd2','Scgn','Igf2','Syt13','Ffar2','Nptx2','Pfkfb2','Edaradd','HOPX','Sh3gl2','Adcyap1','Scgb2a1','Casr','Mafb','Pax6','Neurod1','Isl1','Tgfbr3','Smad9','Six3','Six2','Bmp5','Pir','Stxbp5','Dlk1','Meg3','Rgs16')
+beta_markers <- beta_markers[beta_markers %in% row.names(sc$toc)]
+
+
+nonExpressedGeneList = list(acinar_markers  = acinar_markers,rbc_markers = rbc_markers,beta_markers = beta_markers)
+
+useToEst = estimateNonExpressingCells(sc, nonExpressedGeneList = nonExpressedGeneList)
+
+sc = calculateContaminationFraction(sc, nonExpressedGeneList = nonExpressedGeneList, useToEst = useToEst)
+
+print(paste0("The estimated contamination fraction is: ", round(sc$metaData$rho[1],3)))
+
+extra = NULL
+note = "no extra value was added to the contamination fraction as it wasn't provided"
+
+#cap = False
+out = adjustCounts(sc, roundToInt = T, verbose = F)
+
+TopContGenes <- data.frame("Genes" = row.names(sc$soupProfile),
+                           "counts" = sc$soupProfile$counts,
+                           "fraction" = sc$soupProfile$est)
+
+Misc(verastem.7, "TopContGenes") <- TopContGenes[order(TopContGenes$counts, decreasing = T),]
+Misc(verastem.7, "ContaminationFraction") <- round(sc$metaData$rho[1],3)
+Misc(verastem.7, "notes") <- note
+
+verastem.7[['CorrectedCounts']] <- CreateAssayObject(counts = out)
+DefaultAssay(verastem.7) <- 'CorrectedCounts'
+
+```
+
+### Sample 8
+```{r}
+verastem.8 <- FindVariableFeatures(verastem.8, selection.method = "vst", nfeatures = 2000, verbose = FALSE)
+verastem.8 <- NormalizeData(verastem.8, verbose = FALSE)
+verastem.8 <- ScaleData(verastem.8, verbose = FALSE)
+verastem.8 <- RunPCA(verastem.8, features = VariableFeatures(verastem.8), verbose = FALSE)
+verastem.8 <- FindNeighbors(verastem.8, dims = 1:30, verbose = FALSE)
+verastem.8 <- FindClusters(verastem.8, resolution = 0.5, verbose = FALSE)
+
+# addin clusters and DR to soupx object
+clusters <- data.frame("clusters" = verastem.8$seurat_clusters, row.names = colnames(verastem.8))
+dr <- as.data.frame(verastem.8@reductions$pca@cell.embeddings)
+
+sc = load10X("data/Sample_10980-YZ-8/", verbose = F)
+
+sc = setClusters(sc, setNames(clusters$clusters, rownames(clusters)))
+sc = setDR(sc, dr)
+
+
+#Rho = NULL
+#Mouse
+acinar_markers <- c('Ctrb1','Klk1','Rbpjl','Ptf1a','Cela3a','Prss1','Spink1','Zg16','Cel','Cela2a','Cpb1','Cela1','Rnase1','Amy2b','Cpa2','Cpa1','Cela3b','Pnlip','Ctrb2','Pla2g1b','Prss2','Clps','Reg1a','Sycn','Pnliprp1','Ctrc','Reg3a','Serpina3','Prss3','Reg1b','Cfb','Gdf15','Muc1','C15orf48','Duoxa2','Akr1c3','Olfm4','Gsta1','Lgals2','Pdzk1ip1','Rarres2','Cxcl17','Ubd','Gsta2','Anpep','Lyz','Angptl4','Aldob')
+acinar_markers <- acinar_markers[acinar_markers %in% row.names(sc$toc)]
+rbc_markers <- c('Hexa','Aqp1','Ccna2','Pklr','Lox','Arg1','Hbb','Hba-a1','Hba-a2','Hbb-bh1','Ceacam1','Cd36','Gypa','Thbs1','Itga4','Ahsp','Fech','Epor','Kit','Bpgm','Dcaf12','Hemgn','Hmbs','Ncoa4','Rbm38','Ucp2','Ubb','Tmcc2','Slc4a1','Slc25a39','Slc25a37','Fosb','Htatsf1','Epb41','Rsad2','Cox6b2','Apoa1','Asns','Alad','S100a9','Ahsg','S100a8','Ermap','Kcnn4','Pan3','Pfas','Vamp5','Pnpo')
+rbc_markers <- rbc_markers[rbc_markers %in% row.names(sc$toc)]
+beta_markers <- c('Gcgr','Jph3','Cd40','Hamp','Ezh1','Ntrk1','Pdx1','Slc2a2','Nkx6-2','Fxyd2','Npy','Ins1','Rims1','Mafa','Efna5','Lmx1a','Nkx2-2','Nkx6-1','Pax4','Iapp','Pcsk2','G6pc2','Slc30a8','Pcsk1','Gjd2','Scgn','Igf2','Syt13','Ffar2','Nptx2','Pfkfb2','Edaradd','HOPX','Sh3gl2','Adcyap1','Scgb2a1','Casr','Mafb','Pax6','Neurod1','Isl1','Tgfbr3','Smad9','Six3','Six2','Bmp5','Pir','Stxbp5','Dlk1','Meg3','Rgs16')
+beta_markers <- beta_markers[beta_markers %in% row.names(sc$toc)]
+
+
+nonExpressedGeneList = list(acinar_markers  = acinar_markers,rbc_markers = rbc_markers,beta_markers = beta_markers)
+
+useToEst = estimateNonExpressingCells(sc, nonExpressedGeneList = nonExpressedGeneList)
+
+sc = calculateContaminationFraction(sc, nonExpressedGeneList = nonExpressedGeneList, useToEst = useToEst)
+
+print(paste0("The estimated contamination fraction is: ", round(sc$metaData$rho[1],3)))
+
+
+extra = NULL
+note = "no extra value was added to the contamination fraction as it wasn't provided"
+
+#cap = False
+out = adjustCounts(sc, roundToInt = T, verbose = F)
+
+TopContGenes <- data.frame("Genes" = row.names(sc$soupProfile),
+                           "counts" = sc$soupProfile$counts,
+                           "fraction" = sc$soupProfile$est)
+
+Misc(verastem.8, "TopContGenes") <- TopContGenes[order(TopContGenes$counts, decreasing = T),]
+Misc(verastem.8, "ContaminationFraction") <- round(sc$metaData$rho[1],3)
+Misc(verastem.8, "notes") <- note
+
+verastem.8[['CorrectedCounts']] <- CreateAssayObject(counts = out)
+DefaultAssay(verastem.8) <- 'CorrectedCounts'
+
+```
+
+# Merge data into a single object
+```{r}
+verastem.merged <- merge(verastem.4, 
+                  y = c(verastem.5, verastem.7, verastem.8), 
+                  add.cell.ids = c("4wk_4","4wk_5","4wk_7","4wk_8"))
+```
+
+```{r}
+list <- c("verastem.4", "verastem.5", "verastem.7", "verastem.8")
+rm(list = list)
+```
+
+# Basic Seurat Analysis
+## Normalize across all the samples
+```{r}
+verastem.merged <- NormalizeData(
+  object=verastem.merged,
+  normalization.method = "LogNormalize",
+  scale.factor = 10000, verbose = FALSE)
+```
+# Quality control
+### Calculate the percentage of mitochondrial reads
+Calculate the percentage of mitochondrial reads in each sample. High mitochondrial content is a proxy for poor cell viability. 
+```{r}
+Idents(verastem.merged) <- "sample"
+
+verastem.merged[["percent.mt"]] <- PercentageFeatureSet(object = verastem.merged, pattern = "^mt-")
+```
+
+### Plot the mitochondrial content
+This isn't required but it's a good idea to get a peek at it
+```{r}
+VlnPlot(verastem.merged, features = "percent.mt", split.by = "group")
+VlnPlot(verastem.merged, features = "nCount_RNA", split.by = "group")
+VlnPlot(verastem.merged, features = "nFeature_RNA", split.by = "group")
+```
+### Clean up samples
+Subset for cells with high viability based on read count and mito content. Extremely high and extremely low read counts can indicate low viability to excessive RNA fragmentation or low RNA content, respectively.
+```{r}
+verastem.merged  <- subset(x = verastem.merged, subset = nCount_RNA > 800 & nCount_RNA < 100000 & percent.mt < 15)
+```
+
+# Seurat processing cont.
+### Find variable genes
+```{r}
+verastem.merged <-FindVariableFeatures(
+  object=verastem.merged,
+  selection.method = "vst",
+  nfeatures = 2000,
+  verbose = FALSE
+)
+
+all.genes <- rownames(verastem.merged)
+
+
+```
+
+### Scale data
+The default for ScaleData is to use the variable genes found by FindVariableFeatures. But, the Stuart et al. paper from the Satija lab describes scaling "across all features across all cells". We will stick with the default but we can always come 
+```{r}
+## the CorrectedCounts assay is not in the Assay 5 format. So, we have to convert it to Assay5 so we can scale
+verastem.merged@assays[["CorrectedCounts"]] <- as(object = verastem.merged@assays[["CorrectedCounts"]], Class = "Assay5")
+
+verastem.merged <- ScaleData(verastem.merged, verbose = TRUE)
+```
+
+### PCA
+```{r}
+verastem.merged <- RunPCA(verastem.merged, npcs = 30, verbose = FALSE) 
+```
+
+### Integrate layers
+To integrate, we first have to separate the layers using the split function. Then we will integrate using the RPCA (repiprocol principal component analysis) method. RPCA projects each dataset into the principal component (PC) space of the other dataset to find anchor points between them. This will help control for batch effect.
+```{r}
+Idents(verastem.merged) <- "group" 
+
+verastem.merged[["CorrectedCounts"]] <- split(verastem.merged[["CorrectedCounts"]], f = verastem.merged$group)
+
+
+verastem.merged <- IntegrateLayers(
+  object = verastem.merged, method = RPCAIntegration,
+  orig.reduction = "pca", new.reduction = "integrated.rpca", ## we'll save the RPCA integrated reduction as a new reduction name integrated.rpca but you can name it whatever you want.
+  verbose = FALSE)
+```
+
+
+### Calculate 90% Variance
+This gives us a more accurate way to set the number of dimensions for UMAP
+```{r}
+st_dev <- verastem.merged@reductions$pca@stdev
+var <- st_dev^2
+sum(var[1:20])/ sum(var) #change x (1:x) until you get as close to 0.9 as possible
+```
+
+### Find nearest neighbors
+```{r}
+verastem.merged <- FindNeighbors(verastem.merged, dims = 1:20, verbose = FALSE)
+```
+
+### Calculate clusters and make UMAP
+```{r}
+verastem.merged <- FindClusters(verastem.merged, resolution = 0.2, verbose = FALSE)
+
+## Run UMAP for dimension reduction
+verastem.merged <- RunUMAP(verastem.merged, dims = 1:20, reduction = "integrated.rpca", reduction.name = "umap.rpca", verbose = FALSE)
+verastem.merged@reductions
+
+DimPlot(verastem.merged, reduction = "umap.rpca", label = TRUE)
+```
+
+# Save the processed object
+```{r}
+# saveRDS(verastem.merged, "verastem.merged.rds")
+```
+
+# Cluster annotation
+We need to identify what types of cells are in the clusters. To do this we'll start by using a curated list of genes we know should be expressed in particular cell types.
+```{r fig.width=12, fig.height=8}
+DotPlot(verastem.merged, features = c("Krt19", "Epcam", "Cdh1", "Egfp", "Try4", "Amy2a2", "Pecam1", "Cdh5", "Msln", "Lrrn4", "Col1a2", "Pdpn", "Ptprc", "Cd68", "Adgre1", "Itgam", "Cd14", "H2-Eb1", "Batf3", "Nkg7", "Gzmb",  "Cd3e", "Cd4", "Cd8a", "Il2ra", "Il1rl1", "Arg1", "Cd79a", "Cd19", "Ms4a1", "Ccr10", "Ccna2", "Mki67", "Hbb-bt", "Hba-a1"), cols = c("RdYlBu"), dot.scale = 8, cluster.idents = FALSE) +
+  labs(title = "General annotation", subtitle = "Using Katelyn's panel from 2024 Cancer Dicovery") +
+  RotatedAxis()
+```
+
+```{r}
+Idents(verastem.merged) <- "seurat_clusters"
+verastem.merged <- RenameIdents(verastem.merged,
+                         "0" = "", 
+                         "1" = "", 
+                         "2" = "", 
+                         "3" = "", 
+                         "4" = "", 
+                         "5" = "", 
+                         "6" = "", 
+                         "7" = "", 
+                         "8" = "",
+                         "9" = "",
+                         "10" = "", 
+                         "11" = "",
+                         "12" = "",
+                         "13" = "",
+                         "14" = "",
+                         "15" = "",
+                         "16" = "",
+                         "17" = "",
+                         "18" = "",
+                         "19" = "",
+                         "20" = "",
+                         "21" = "")
+verastem.merged[["global_clusters"]] <- verastem.merged@active.ident
+```
+
+```{r}
+DimPlot(verastem.merged, reduction = "umap.rpca", label = FALSE, repel = TRUE) 
+DimPlot(verastem.merged, reduction = "umap.rpca", label = TRUE, repel = TRUE, split.by = "group") + NoLegend()
+
+```
+
+# Subsetting clusters
+To get more resolution, we will subset some of the clusters into individual objects and reprocess and recluster them. This will allow us to have a more granular view of the cell types and how they may be changing between with treatment.
+
+### Subset myeloid cells
+```{r}
+myeloid <- subset(verastem.merged, idents = c(3))
+```
+
+### Subset lymphoid cells
+```{r}
+lymphoid <- subset(verastem.merged, idents = c())
+```
+
+### Subset fibroblasts
+```{r}
+fibroblasts <- subset(verastem.merged, idents = c())
+```
+
+### Subset endothelial cells
+```{r}
+endothelial <- subset(verastem.merged, idents = c())
+```
+
+```{r}
+saveRDS(myeloid, file = "myeloid.rds", compress = FALSE)
+saveRDS(lymphoid, file = "lymphoid.rds", compress = FALSE)
+saveRDS(endothelial, file = "enodthelial.rds", compress = FALSE)
+saveRDS(fibroblasts, file = "fibroblast.rds", compress = FALSE)
+```
+
+# Myeloid subcluster analysis
+### Standard Seurat Processing
+Normalize
+```{r}
+myeloid <- NormalizeData(
+  object=myeloid,
+  normalization.method = "LogNormalize",
+  scale.factor = 10000, verbose = FALSE)
+```
+
+Find variable genes
+```{r}
+myeloid <-FindVariableFeatures(
+  object=myeloid,
+  selection.method = "vst",
+  nfeatures = 2000,
+  verbose = FALSE
+)
+```
+
+Scale data. No need to convert to Assay5 this time
+```{r}
+myeloid <- ScaleData(myeloid, verbose = TRUE)
+```
+
+PCA
+```{r}
+myeloid <- RunPCA(myeloid, npcs = 30, verbose = FALSE) 
+```
+
+Reintegrate
+```{r}
+Idents(myeloid) <- "group" 
+
+myeloid <- IntegrateLayers(
+  object = myeloid, method = RPCAIntegration,
+  orig.reduction = "pca", new.reduction = "integrated.rpca.myeloid", 
+  verbose = FALSE)
+```
+
+Calculate 90% Variance
+```{r}
+st_dev <- myeloid@reductions$pca@stdev
+var <- st_dev^2
+sum(var[1:19])/ sum(var) #change x (1:x) until you get as close to 0.9 as possible
+```
+
+Find nearest neighbors
+```{r}
+myeloid <- FindNeighbors(myeloid, dims = 1:19, verbose = FALSE)
+```
+
+Calcualate clusters and run UMAP
+```{r}
+myeloid <- FindClusters(myeloid, resolution = 0.2, verbose = FALSE)
+
+## Run UMAP for dimension reduction
+myeloid <- RunUMAP(myeloid, dims = 1:19, reduction = "integrated.rpca.myeloid", reduction.name = "umap.rpca.myeloid", verbose = FALSE)
+
+DimPlot(myeloid, reduction = "umap.rpca.myeloid", label = TRUE)
+```
+
+```{r fig.width=12, fig.height=8}
+DotPlot(myeloid, features = c("Krt19", "Epcam", "Cdh1", "Egfp", "Try4", "Amy2a2", "Pecam1", "Cdh5", "Msln", "Lrrn4", "Col1a2", "Pdpn", "Ptprc", "Cd68", "Adgre1", "Itgam", "Cd14", "H2-Eb1", "Batf3", "Nkg7", "Gzmb",  "Cd3e", "Cd4", "Cd8a", "Il2ra", "Il1rl1", "Arg1", "Cd79a", "Cd19", "Ms4a1", "Ccr10", "Ccna2", "Mki67", "Hbb-bt", "Hba-a1"), cols = c("RdYlBu"), dot.scale = 8, cluster.idents = FALSE) +
+  labs(title = "General annotation", subtitle = "Using Katelyn's panel from 2024 Cancer Dicovery") +
+  RotatedAxis()
+```
